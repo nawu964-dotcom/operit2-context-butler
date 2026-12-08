@@ -1,0 +1,10 @@
+{
+  "name": "context_butler_build",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Context Butler build tooling (no runtime deps)",
+  "scripts": {
+    "test": "node tools/headless_test.js",
+    "pack": "python3 tools/build_toolpkg.py"
+  }
+}
