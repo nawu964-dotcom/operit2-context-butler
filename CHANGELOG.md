@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v1.1.2
+
+补上插件图标。之前 manifest 没写 `logo` 与 `resources`，安装后在插件列表里只显示占位。现新增 `resources/logo.svg`（齿轮形状，深蓝底 + 蓝类渐变），manifest 声明 `logo: package_logo` 与对应 resources 条目。宿主 `plugin show` 已认到 `Resources: 1`。
+
 ## v1.1.1
 
 统计落盘修复。瘦身与摘要守卫的计数此前只累加在模块内存，而钩子每次执行都在新引擎重新 require 模块，函数返回即丢失，导致 `/butler list` 永远显示「0 次，省 0 字符」——功能明明在跑，界面却说没跑。现改为 `await storage.saveData()` 真正写回存档。真机实测：`瘦身：1 次，省 257035 字符`。
