@@ -36,6 +36,7 @@ EXPECTED = {
     'shared/storage.js',
     'shared/config.js',
     'ui/page.js',
+    'resources/logo.svg',
 }
 
 
