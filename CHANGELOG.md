@@ -1,0 +1,39 @@
+# CHANGELOG
+
+## v1.1.1
+
+统计落盘修复。瘦身与摘要守卫的计数此前只累加在模块内存，而钩子每次执行都在新引擎重新 require 模块，函数返回即丢失，导致 `/butler list` 永远显示「0 次，省 0 字符」——功能明明在跑，界面却说没跑。现改为 `await storage.saveData()` 真正写回存档。真机实测：`瘦身：1 次，省 257035 字符`。
+
+- 新增 `stats.lastSlimKind` / `lastSlimTouched` / `lastGuardOutcome` 字段
+- 新增 2 条回归：瘦身生效时 `slimRuns` 必须增长、守卫运行时 `guardRuns` 必须增长
+- Node 自测 89 通过 / 0 失败
+
+## v1.1.0
+
+移除「敏感信息打码」功能（整段删除，非隐藏）。
+
+真机实测结论：`registerMessageStreamTransform` 的 `thinking` 路径可用（思维链折叠生效），但 `markdown` 正文路径不生效——即使下发 Rust regex 最基础的 `sk-[A-Za-z0-9]{8,}` 单条规则、无捕获组、无断言，也零效果且宿主不报任何错。密钥明文出现在正文里永远拦不住。留着它只会给出「以为在保护、其实没保护」的假安全感，故整段删除。
+
+删除范围：`model.js` 的 FEATURES 项与 3 个配置字段、`builtins.js` 的 12 条 MASK_RULES、`stream.js` 的 mask 分支、`main.js` 的日志/命令/自检、`page.js` 的 maskExtras 与测试按钮、manifest 中英文描述。
+
+功能从五项变为四项。
+
+## v1.0.2
+
+钩子改为自己读盘。
+
+宿主每次执行钩子都会重新 require 模块（日志可见 `stage=require_module module=shared/stream.js`），拿到的是全新实例，模块里的 `_config` / `_state` 永远是初始值。原设计靠 UI 通过 IPC 推送内存态，在钩子里根本读不到，表现为「开关打开了但功能不生效」——`prepare_display` 执行 5 次全部 `success=true`，实际每次只花 5ms 直接返回 null。
+
+新增 `shared/config.js`，三个钩子（瘦身 / 守卫 / 显示变换）在运行时 `await` 读取磁盘存档再取 config。读盘失败返回 null 放行，绝不拦截消息。宿主类型确认钩子支持 Promise。
+
+## v1.0.1
+
+修复「全开后消息发不出去」。
+
+`client.log` 连续报 `COMMAND_ERROR: request failed: Invalid native transform context_butler_display: unknown field 'name', expected one of 'pattern', 'replacement', 'flags', 'kinds', 'trimStrings'`。宿主 Rust 侧严格反序列化，多一个字段就整批拒收，整次发送失败。而只有折叠 / 打码 / 导入会产出规则，所以只有全开才触发。
+
+新增 `toNativeRule()` 白名单投影，下发前只保留宿主认的 5 个字段；`isSendable()` 拦掉空 pattern 与空 kinds。回传 `preparedHistory` 前同样投影 turn 字段。
+
+## v1.0.0
+
+首个版本。四项纯 hook 能力（原为五项）+ 角色卡正则导入，每项独立开关、默认全关。侧边栏与工具箱双入口，管理页，`/butler selftest|list|mode|aitest` 命令。不申请任何系统权限。
