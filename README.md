@@ -2,7 +2,7 @@
 
 Operit2 的纯 hook 型上下文管理插件。不申请任何系统权限，不改聊天记录、不动存储原文，只在模型侧与显示侧做四件事。
 
-![version](https://img.shields.io/badge/version-1.1.2-blue)
+![version](https://img.shields.io/badge/version-1.1.3-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![api](https://img.shields.io/badge/ToolPkg%20API-2.0.0-orange)
 
@@ -10,10 +10,10 @@ Operit2 的纯 hook 型上下文管理插件。不申请任何系统权限，不
 
 ## 下载
 
-**[⬇ 下载 com.bluefish.context_butler-v1.1.2.toolpkg](https://github.com/nawu964-dotcom/operit2-context-butler/releases/download/v1.1.2/com.bluefish.context_butler-v1.1.2.toolpkg)**
+**[⬇ 下载 com.bluefish.context_butler-v1.1.3.toolpkg](https://github.com/nawu964-dotcom/operit2-context-butler/releases/download/v1.1.3/com.bluefish.context_butler-v1.1.3.toolpkg)**
 
-- 大小：40304 字节
-- SHA256：`812b250e14194adc0e595558e05b3f41c1c61bf9fbd00be8950fb9e3b0f38f06`
+- 大小：40465 字节
+- SHA256：`70e9999603e119f324f8c50f373ad8f7ca0a26c02d7257c3697860e6b933a7d0`
 
 装法：下载后把 `.toolpkg` 放进手机存储，在 Operit 的插件页导入即可。
 
@@ -95,7 +95,7 @@ python3 build_toolpkg.py        # 打包
 ```
 context_butler/
   manifest.json
-  resources/logo.svg      插件图标（齿轮）
+  resources/logo.svg      插件图标（iOS 风格齿轮）
   main.js                 注册钩子、命令、IPC 通道
   shared/
     config.js             钩子读盘层（关键：钩子在独立引擎，内存态不可用）
