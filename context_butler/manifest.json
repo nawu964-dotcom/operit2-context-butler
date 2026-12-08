@@ -1,19 +1,31 @@
 {
   "schema_version": 1,
   "toolpkg_id": "com.bluefish.context_butler",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "api_version": "2.0.0",
   "main": "main.js",
-  "display_name": { "zh": "上下文管家", "en": "Context Butler" },
+  "display_name": {
+    "zh": "上下文管家",
+    "en": "Context Butler"
+  },
   "description": {
     "zh": "纯 hook 型上下文管家：上下文瘦身、摘要守卫、思维链折叠、角色卡正则导入。不申请任何系统权限。开源：https://github.com/nawu964-dotcom/operit2-context-butler",
     "en": "Hook-only context manager: slimming, summary guard, thinking fold, regex import. No system permissions."
   },
-  "author": ["nawu964-dotcom"],
+  "author": [
+    "nawu964-dotcom"
+  ],
   "license": "MIT",
   "enabled_by_default": false,
   "installation_scope": "device",
   "subpackages": [],
-  "resources": [],
-  "optional_requires": []
+  "resources": [
+    {
+      "key": "package_logo",
+      "path": "resources/logo.svg",
+      "mime": "image/svg+xml"
+    }
+  ],
+  "optional_requires": [],
+  "logo": "package_logo"
 }
