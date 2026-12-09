@@ -377,7 +377,104 @@ async function onCoreCommand(event) {
     lines.push('');
     lines.push('瘦身：' + (stats.slimRuns || 0) + ' 次，省 ' + (stats.slimCharsSaved || 0) + ' 字符');
     lines.push('守卫：' + (stats.guardRuns || 0) + ' 次，命中 ' + (stats.guardHits || 0) + ' 次');
-    return { stdout: lines.join('\n'), json: { ok: true, rules: data.rules.length } };
+    var today = model.todayKey();
+    var dRec = (stats.daily && stats.daily[today]) || null;
+    if (dRec) {
+      lines.push(
+        '今天：瘦身 ' + (dRec.slimRuns || 0) + ' 次 / 省 ' + (dRec.slimCharsSaved || 0) +
+          ' 字符，守卫 ' + (dRec.guardRuns || 0) + ' 次 / 命中 ' + (dRec.guardHits || 0) + ' 次'
+      );
+    }
+    if (stats.lastSlimAt) {
+      lines.push('最近瘦身：' + model.formatTime(stats.lastSlimAt) +
+        (stats.lastSlimKind ? '（' + stats.lastSlimKind + '）' : ''));
+    }
+    return { stdout: lines.join('\n'), json: { ok: true, rules: data.rules.length, stats: stats } };
+  }
+
+  if (action === 'stats') {
+    var sd = await storage.loadData();
+    var st = sd.stats || {};
+    var out = [];
+    out.push('=== 总计 ===');
+    out.push('瘦身：' + (st.slimRuns || 0) + ' 次，省 ' + (st.slimCharsSaved || 0) + ' 字符');
+    out.push('守卫：' + (st.guardRuns || 0) + ' 次，命中 ' + (st.guardHits || 0) + ' 次');
+    if (st.lastSlimAt) out.push('最近瘦身：' + model.formatTime(st.lastSlimAt) + '  ' + (st.lastSlimKind || ''));
+    if (st.lastGuardAt) out.push('最近守卫：' + model.formatTime(st.lastGuardAt) + '  ' + (st.lastGuardOutcome || ''));
+    if (Array.isArray(st.lastGuardMissing) && st.lastGuardMissing.length) {
+      out.push('  上次丢失：' + st.lastGuardMissing.join('、'));
+    }
+    var daily = st.daily || {};
+    var keys = Object.keys(daily).sort().slice(-7);
+    if (keys.length) {
+      out.push('');
+      out.push('=== 最近 7 天 ===');
+      for (var dk = 0; dk < keys.length; dk++) {
+        var rec = daily[keys[dk]] || {};
+        out.push(
+          keys[dk] + '  瘦身 ' + (rec.slimRuns || 0) + ' 次 / 省 ' + (rec.slimCharsSaved || 0) +
+            '  守卫 ' + (rec.guardRuns || 0) + ' / 命中 ' + (rec.guardHits || 0)
+        );
+      }
+    }
+    return { stdout: out.join(String.fromCharCode(10)), json: { ok: true, stats: st } };
+  }
+
+  if (action === 'export') {
+    var ed = await storage.loadData();
+    var payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      config: ed.config,
+      rules: ed.rules,
+    };
+    return { stdout: JSON.stringify(payload, null, 2), json: { ok: true, count: ed.rules.length } };
+  }
+
+  if (action === 'reset') {
+    var rd = await storage.loadData();
+    var fresh = model.defaultData();
+    fresh.rev = Number(rd.rev) + 1;
+    var rsaved = await storage.saveData(fresh);
+    applyConfig(rsaved);
+    return {
+      stdout: '已重置：四项开关全关，规则表清空，统计清零。rev=' + rsaved.rev,
+      json: { ok: true, rev: rsaved.rev },
+    };
+  }
+
+  if (action === 'diag') {
+    var dg = await storage.loadData();
+    var cfgD = dg.config || {};
+    var dl = [];
+    dl.push('=== 诊断 ===');
+    // 1) 读盘链路
+    dl.push('读盘：' + (dg ? 'ok（rev=' + dg.rev + '）' : '失败'));
+    // 2) 规则字段白名单
+    var built = builtins.buildRules(cfgD, dg.rules || []);
+    var badFields = [];
+    var NATIVE = 'flags,kinds,pattern,replacement,trimStrings';
+    for (var bi = 0; bi < built.length; bi++) {
+      if (Object.keys(built[bi]).sort().join(',') !== NATIVE) badFields.push(bi);
+    }
+    dl.push('下发规则：' + built.length + ' 条，字段越界 ' + badFields.length + ' 条' + (badFields.length ? '  ⚠ 会导致发送失败' : ''));
+    // 3) kinds 合法性
+    var badKinds = [];
+    for (var bj = 0; bj < built.length; bj++) {
+      var ks = built[bj].kinds || [];
+      for (var bk = 0; bk < ks.length; bk++) {
+        if (ks[bk] !== 'markdown' && ks[bk] !== 'thinking') badKinds.push(ks[bk]);
+      }
+    }
+    dl.push('kinds 合法性：' + (badKinds.length ? '⚠ ' + badKinds.join(',') : 'ok'));
+    // 4) 正则可编译
+    var badRe = [];
+    for (var br = 0; br < built.length; br++) {
+      var chk = regex.validateRule(built[br]);
+      if (!chk.ok) badRe.push(chk.errors.join(';'));
+    }
+    dl.push('正则可编译：' + (badRe.length ? '⚠ ' + badRe.slice(0, 3).join(' | ') : 'ok'));
+    return { stdout: dl.join(String.fromCharCode(10)), json: { ok: badFields.length === 0 && badRe.length === 0 } };
   }
 
   if (action === 'mode') {
@@ -593,12 +690,12 @@ function registerToolPkg() {
       name: 'butler',
       title: TITLE,
       description: {
-        zh: '上下文管家维护：selftest 自检、list 列开关与规则、mode 切功能、aitest 试跑瘦身与守卫。',
-        en: 'Context Butler maintenance: selftest, list, mode, aitest.',
+        zh: '上下文管家维护：selftest 自检、list 列开关与统计、stats 详情、mode 切功能、diag 诊断、export 导出规则、reset 重置、aitest 试跑。',
+        en: 'Context Butler maintenance: selftest, list, stats, mode, diag, export, reset, aitest.',
       },
-      usage: '/butler [selftest|list|mode <slim|summaryGuard|thinkFold|regexImport> [on|off]|aitest]',
+      usage: '/butler [selftest|list|stats|diag|export|reset|mode <slim|summaryGuard|thinkFold|regexImport> [on|off]|aitest]',
       args: [
-        { name: 'action', required: false, options: ['selftest', 'list', 'mode', 'aitest'] },
+        { name: 'action', required: false, options: ['selftest', 'list', 'mode', 'aitest', 'stats', 'export', 'reset', 'diag'] },
       ],
       function: onCoreCommand,
     });
