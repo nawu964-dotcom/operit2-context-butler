@@ -153,12 +153,7 @@ async function handleSummaryGenerate(event) {
         var storage = require('./storage');
         var disk = await storage.loadData();
         if (!disk) return;
-        var st = disk.stats || {};
-        st.guardRuns = (st.guardRuns || 0) + 1;
-        if (hit) st.guardHits = (st.guardHits || 0) + 1;
-        st.lastGuardAt = Date.now();
-        st.lastGuardOutcome = hit ? 'patched' : 'ok';
-        disk.stats = st;
+        disk.stats = model.bumpGuardStats(disk.stats || {}, hit, hit ? result.missing : []);
         await storage.saveData(disk);
       } catch (e) {}
     }
