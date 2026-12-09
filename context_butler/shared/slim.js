@@ -122,6 +122,52 @@ function squeezeCodeBlocks(text, minBlock, keepChars) {
  * @param {object} config
  * @returns {{turns: Array, changed: boolean, savedChars: number, touched: number}}
  */
+/** 命中白名单关键词则不压 */
+function matchKeepKeyword(text, keywords) {
+  if (!keywords || !keywords.length) return false;
+  for (var i = 0; i < keywords.length; i++) {
+    if (text.indexOf(keywords[i]) >= 0) return true;
+  }
+  return false;
+}
+
+/** 命中工具黑名单则不压 */
+function matchSkipTool(turn, skipTools) {
+  if (!skipTools || !skipTools.length) return false;
+  var tn = String((turn && turn.toolName) || '').toLowerCase();
+  if (!tn) return false;
+  for (var i = 0; i < skipTools.length; i++) {
+    if (tn.indexOf(skipTools[i]) >= 0) return true;
+  }
+  return false;
+}
+
+/**
+ * 瘦身试算：不落盘、不发送，只算一遍给界面看效果。
+ * @returns {{before:number, after:number, saved:number, touched:number, sample:string}}
+ */
+function previewSlim(history, config) {
+  var r = slimHistory(history, config);
+  var before = 0;
+  var after = 0;
+  var sample = '';
+  for (var i = 0; i < history.length; i++) {
+    before += String((history[i] && history[i].content) || '').length;
+  }
+  for (var j = 0; j < r.turns.length; j++) {
+    var c = String((r.turns[j] && r.turns[j].content) || '');
+    after += c.length;
+    if (!sample && c !== String((history[j] && history[j].content) || '')) sample = c;
+  }
+  return {
+    before: before,
+    after: after,
+    saved: r.savedChars,
+    touched: r.touched,
+    sample: sample.slice(0, 200),
+  };
+}
+
 function slimHistory(history, config) {
   if (!Array.isArray(history) || !history.length) {
     return { turns: history, changed: false, savedChars: 0, touched: 0 };
@@ -131,6 +177,25 @@ function slimHistory(history, config) {
   var minBlock = model.clampInt(config.slimMinBlock, 100, 100000, 900);
   var doCode = config.slimCodeBlocks !== false;
   var doTool = config.slimToolResults !== false;
+  // v1.2.0：白名单（命中就不压）与工具黑名单（这些工具输出永不压）
+  var keepKeywords = Array.isArray(config.slimKeepKeywords)
+    ? config.slimKeepKeywords
+        .map(function (k) {
+          return String(k).trim();
+        })
+        .filter(function (k) {
+          return !!k;
+        })
+    : [];
+  var skipTools = Array.isArray(config.slimSkipTools)
+    ? config.slimSkipTools
+        .map(function (k) {
+          return String(k).trim().toLowerCase();
+        })
+        .filter(function (k) {
+          return !!k;
+        })
+    : [];
 
   // 最近 keepTurns 轮（按 user 轮计数）原样保留
   var cutoff = history.length;
@@ -165,6 +230,12 @@ function slimHistory(history, config) {
 
     var next = content;
     var label = '';
+
+    // 命中保护规则就原样保留
+    if (matchKeepKeyword(content, keepKeywords) || matchSkipTool(turn, skipTools)) {
+      out.push(turn);
+      continue;
+    }
 
     if (doTool && isToolLike(turn)) {
       if (content.length >= minBlock) {
@@ -257,13 +328,12 @@ async function handlePromptFinalize(event) {
       var storage = require('./storage');
       var disk = await storage.loadData();
       if (disk) {
-        var st = disk.stats || {};
-        st.slimRuns = (st.slimRuns || 0) + 1;
-        st.slimCharsSaved = (st.slimCharsSaved || 0) + result.savedChars;
-        st.lastSlimAt = Date.now();
-        st.lastSlimKind = isEstimate ? 'estimate' : 'send';
-        st.lastSlimTouched = result.touched || 0;
-        disk.stats = st;
+        disk.stats = model.bumpSlimStats(
+          disk.stats || {},
+          result.savedChars,
+          isEstimate ? 'estimate' : 'send',
+          result.touched || 0
+        );
         await storage.saveData(disk);
       }
     } catch (eStat) {}
@@ -298,6 +368,9 @@ module.exports = {
   toNativeTurn: toNativeTurn,
   toNativeTurns: toNativeTurns,
   isToolLike: isToolLike,
+  previewSlim: previewSlim,
+  matchKeepKeyword: matchKeepKeyword,
+  matchSkipTool: matchSkipTool,
   scanCodeBlocks: scanCodeBlocks,
   squeezeCodeBlocks: squeezeCodeBlocks,
   summarize: summarize,
