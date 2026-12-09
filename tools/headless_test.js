@@ -885,6 +885,235 @@ section('存储');
   butlerConfig.setLoader(null);
   butlerConfig.resetCache();
 
+  /* ---------- v1.2.0 新增功能（回归）---------- */
+
+  // 1) 白名单 / 黑名单
+  var guardHist = [
+    { kind: 'USER', content: 'u1' },
+    { kind: 'TOOL_RESULT', toolName: 'terminal', content: 'x'.repeat(2000) },
+    { kind: 'ASSISTANT', content: 'a1' },
+    { kind: 'USER', content: 'u2' },
+    { kind: 'ASSISTANT', content: 'a2' },
+    { kind: 'USER', content: 'u3' },
+  ];
+  var baseCfg = {
+    slimKeepTurns: 1,
+    slimKeepChars: 80,
+    slimMinBlock: 500,
+    slimToolResults: true,
+    slimCodeBlocks: true,
+  };
+  var noList = slim.slimHistory(guardHist, baseCfg);
+  record('无名单时正常压缩', noList.savedChars > 0, 'saved=' + noList.savedChars);
+
+  var byTool = slim.slimHistory(guardHist, Object.assign({}, baseCfg, { slimSkipTools: ['terminal'] }));
+  record('工具黑名单生效', byTool.savedChars === 0, 'saved=' + byTool.savedChars);
+
+  var byKw = slim.slimHistory(guardHist, Object.assign({}, baseCfg, { slimKeepKeywords: ['xxxx'] }));
+  record('关键词白名单生效', byKw.savedChars === 0, 'saved=' + byKw.savedChars);
+
+  // 2) 试算不改原数组
+  var beforeJson = JSON.stringify(guardHist);
+  var pv = slim.previewSlim(guardHist, baseCfg);
+  record('试算返回前后字符数', pv.before > 0 && pv.after > 0 && pv.saved === pv.before - pv.after, 'before=' + pv.before + ' after=' + pv.after + ' saved=' + pv.saved);
+  record('试算不修改原历史', JSON.stringify(guardHist) === beforeJson, '');
+
+  // 3) 按天统计
+  var st0 = model.bumpSlimStats({}, 1234, 'send', 2);
+  var today = model.todayKey();
+  record('按天统计写入当天键', !!st0.daily[today] && st0.daily[today].slimCharsSaved === 1234, JSON.stringify(st0.daily));
+  var st1 = model.bumpSlimStats(st0, 1000, 'send', 1);
+  record('同一天累加', st1.daily[today].slimRuns === 2 && st1.daily[today].slimCharsSaved === 2234, '');
+  var st2 = model.bumpGuardStats(st1, true, ['路径A', '数字B']);
+  record('守卫按天统计 + 记录丢失项', st2.daily[today].guardHits === 1 && st2.lastGuardMissing.length === 2, '');
+
+  // 4) normalizeData 保留新字段与按天明细
+  var norm = model.normalizeData({
+    rev: 5,
+    config: { slim: true, slimKeepKeywords: ['keep-me'], slimSkipTools: ['terminal'] },
+    rules: [],
+    stats: { slimRuns: 3, daily: { '2026-12-09': { slimRuns: 2, slimCharsSaved: 500 } } },
+  });
+  record('白/黑名单字段保留', norm.config.slimKeepKeywords[0] === 'keep-me' && norm.config.slimSkipTools[0] === 'terminal', '');
+  record('按天明细存档保留', !!norm.stats.daily['2026-12-09'] && norm.stats.daily['2026-12-09'].slimCharsSaved === 500, JSON.stringify(norm.stats.daily));
+  record('非法日期键被丢弃', (function () {
+    var n2 = model.normalizeData({ rev: 1, stats: { daily: { 'bad-key': { slimRuns: 9 } } } });
+    return Object.keys(n2.stats.daily).length === 0;
+  })(), '');
+
+  // 5) 命令扩展：stats / export / reset / diag 都已注册
+  var cmdDef = registeredCommands[0];
+  var argList = cmdDef.args || cmdDef.parameters || [];
+  var cmdOpts = argList.filter(function (p) {
+    return p.name === 'action';
+  })[0];
+  var need = ['stats', 'export', 'reset', 'diag'];
+  var missing = need.filter(function (x) {
+    return !cmdOpts || !cmdOpts.options || cmdOpts.options.indexOf(x) < 0;
+  });
+  record('新命令已注册', missing.length === 0, missing.length ? '缺 ' + missing.join(',') : '');
+
+  /* ---------- 参数落盘（审核意见回归）----------
+   * 真实 bug：瘦身三个参数的 onValueChange 只调 setData，
+   * 没调 apply，导致改了不落盘、钩子读不到。
+   * 这里以模型层验证：只要走一遍 normalize + saveData，字段必须存下来。
+   */
+
+  var paramDisk = model.normalizeData({
+    rev: 1,
+    config: Object.assign({}, model.defaultConfig(), {
+      slim: true,
+      slimKeepTurns: 7,
+      slimKeepChars: 300,
+      slimMinBlock: 1500,
+      foldMarker: '【已隐藏】',
+    }),
+    rules: [],
+  });
+  record(
+    '瘦身三个参数能保存',
+    paramDisk.config.slimKeepTurns === 7 &&
+      paramDisk.config.slimKeepChars === 300 &&
+      paramDisk.config.slimMinBlock === 1500,
+    'turns=' + paramDisk.config.slimKeepTurns + ' chars=' + paramDisk.config.slimKeepChars + ' min=' + paramDisk.config.slimMinBlock
+  );
+  record(
+    '折叠标记文案能保存',
+    paramDisk.config.foldMarker === '【已隐藏】',
+    paramDisk.config.foldMarker
+  );
+
+  // 越界被夹紧（防止用户填疯值）
+  var clampDisk = model.normalizeData({
+    rev: 1,
+    config: { slimKeepTurns: 9999, slimKeepChars: 1, slimMinBlock: 99999999 },
+    rules: [],
+  });
+  record(
+    '超出范围的参数被夹紧',
+    clampDisk.config.slimKeepTurns === 100 &&
+      clampDisk.config.slimKeepChars === 40 &&
+      clampDisk.config.slimMinBlock === 100000,
+    'turns=' + clampDisk.config.slimKeepTurns + ' chars=' + clampDisk.config.slimKeepChars + ' min=' + clampDisk.config.slimMinBlock
+  );
+
+  /* ---------- 日期格式化（宿主引擎 bug 回归）----------
+   * 真实故障：宿主引擎下 new Date(ts).toLocaleString() 返回「9/9/2001」，
+   * 年份错成 2001。因此不能依赖 Date 的本地化方法。
+   */
+
+  var tsFixed = 1796825535724; // 2026-12-09T14:12:15.724Z
+  var fmt = model.formatTime(tsFixed);
+  record('formatTime 年份正确', fmt.indexOf('2026') === 0, fmt);
+  record('formatTime 格式合法', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(fmt), fmt);
+  record('formatTime 处理 0', model.formatTime(0) === '-', model.formatTime(0));
+
+  // 纯数学路径（不经 Date）也必须正确
+  var civil = model.civilFromMs(tsFixed);
+  record(
+    'civilFromMs 纯数学结果正确',
+    civil.year === 2026 && civil.month === 12 && civil.day === 9 && civil.hour === 22,
+    JSON.stringify(civil)
+  );
+
+  // 模拟引擎 bug：把 Date 的 getFullYear 搞坏，看 formatTime 能不能靠纯数学兜住
+  var origDate = global.Date;
+  try {
+    global.Date = function (v) {
+      var d = new origDate(v);
+      d.getFullYear = function () {
+        return 2001; // 模拟宿主返回的错年份
+      };
+      return d;
+    };
+    global.Date.now = origDate.now;
+    var broken = model.formatTime(tsFixed);
+    record('引擎返回错年份时自动回退', broken.indexOf('2026') === 0, broken);
+  } finally {
+    global.Date = origDate;
+  }
+
+  /* ---------- 时间戳不能被截断（真因回归）----------
+   * 真实故障：normalizeData 用 clampInt(stats[s], 0, 1e12, 0) 处理所有数值字段，
+   * 而 1e12 对应的时间是 2001-09-09，于是「最近瘦身」永远显示 2001 年。
+   * 这不是引擎 bug，是上限设错了。
+   */
+
+  var realTs = 1796825535724;
+  var kept = model.normalizeData({
+    rev: 1,
+    stats: { lastSlimAt: realTs, lastGuardAt: realTs, slimRuns: 3, slimCharsSaved: 999 },
+  });
+  record(
+    '时间戳经归一后不变',
+    kept.stats.lastSlimAt === realTs && kept.stats.lastGuardAt === realTs,
+    'lastSlimAt=' + kept.stats.lastSlimAt
+  );
+  record(
+    '归一后时间显示不是 2001',
+    model.formatTime(kept.stats.lastSlimAt).indexOf('2026') === 0,
+    model.formatTime(kept.stats.lastSlimAt)
+  );
+  // 旧版本已把时间戳写死成 1e12，必须自愈为 0，否则永远显示 2001 年
+  var healed = model.normalizeData({ rev: 1, stats: { lastSlimAt: 1000000000000, lastGuardAt: 1000000000000 } });
+  record(
+    '被截断的旧时间戳自愈为 0',
+    healed.stats.lastSlimAt === 0 && healed.stats.lastGuardAt === 0,
+    'lastSlimAt=' + healed.stats.lastSlimAt
+  );
+
+  record(
+    '普通计数仍被合理限制',
+    model.normalizeData({ rev: 1, stats: { slimRuns: 1e18 } }).stats.slimRuns === 1e12,
+    ''
+  );
+
+  /* ---------- 界面内存态不能覆盖磁盘（关键回归）----------
+   * 真实故障：页面初始值是 defaultData()（全关），
+   * 读盘完成前点开关，推给钩子的是「全关」，
+   * 导致其他已开的开关被抹掉（实测 thinkFold 被翻成 false）。
+   */
+
+  // 磁盘里三个开关是开的
+  var diskOn3 = model.normalizeData({
+    rev: 10,
+    config: Object.assign({}, model.defaultConfig(), {
+      slim: true,
+      summaryGuard: true,
+      thinkFold: true,
+    }),
+    rules: [],
+  });
+  // 界面内存态是全关（模拟读盘尚未完成）
+  var uiStale = model.defaultData();
+  // 用户只点了 regexImport
+  var clickedOnly = model.normalizeData({
+    rev: uiStale.rev,
+    config: Object.assign({}, uiStale.config, { regexImport: true }),
+    rules: [],
+    nextRuleId: 1,
+  });
+  var diffOnly = model.diffPatch(uiStale, clickedOnly);
+  var mergedOnly = model.mergePatch(diskOn3, diffOnly);
+
+  record(
+    '只点一个开关时差量只含该字段',
+    diffOnly.config && Object.keys(diffOnly.config).length === 1 && diffOnly.config.regexImport === true,
+    JSON.stringify(diffOnly.config)
+  );
+  record(
+    '合并后原有三个开关不丢',
+    mergedOnly.config.slim === true &&
+      mergedOnly.config.summaryGuard === true &&
+      mergedOnly.config.thinkFold === true,
+    'slim=' + mergedOnly.config.slim + ' guard=' + mergedOnly.config.summaryGuard + ' fold=' + mergedOnly.config.thinkFold
+  );
+  record(
+    '合并后新点的开关也生效',
+    mergedOnly.config.regexImport === true,
+    ''
+  );
+
   /* ---------- 汇总 ---------- */
   console.log(lines.join('\n'));
   console.log('');
