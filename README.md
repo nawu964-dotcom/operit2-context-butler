@@ -2,7 +2,7 @@
 
 Operit2 的纯 hook 型上下文管理插件。不申请任何系统权限，不改聊天记录、不动存储原文，只在模型侧与显示侧做四件事。
 
-![version](https://img.shields.io/badge/version-1.1.3-blue)
+![version](https://img.shields.io/badge/version-1.2.5-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![api](https://img.shields.io/badge/ToolPkg%20API-2.0.0-orange)
 
@@ -10,10 +10,10 @@ Operit2 的纯 hook 型上下文管理插件。不申请任何系统权限，不
 
 ## 下载
 
-**[⬇ 下载 com.bluefish.context_butler-v1.1.3.toolpkg](https://github.com/nawu964-dotcom/operit2-context-butler/releases/download/v1.1.3/com.bluefish.context_butler-v1.1.3.toolpkg)**
+**[⬇ 下载 com.bluefish.context_butler-v1.2.5.toolpkg](https://github.com/nawu964-dotcom/operit2-context-butler/releases/download/v1.2.5/com.bluefish.context_butler-v1.2.5.toolpkg)**
 
 - 大小：40465 字节
-- SHA256：`70e9999603e119f324f8c50f373ad8f7ca0a26c02d7257c3697860e6b933a7d0`
+- SHA256：`ae75cf979f50c849d51498167f4e858d894e9632bb9c4eced8d01e161472da6b`
 
 装法：下载后把 `.toolpkg` 放进手机存储，在 Operit 的插件页导入即可。
 
