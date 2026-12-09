@@ -58,6 +58,10 @@ function defaultConfig() {
     foldMode: 'marker', // 'marker' 折叠成一行标记 | 'hide' 直接隐藏
     foldMarker: '（已折叠思考过程）',
 
+    // 瘦身白名单 / 黑名单
+    slimKeepKeywords: [], // 命中这些关键词的内容不压
+    slimSkipTools: [], // 这些工具的输出永不压
+
   };
 }
 
@@ -74,6 +78,12 @@ function defaultData() {
       guardHits: 0,
       lastSlimAt: 0,
       lastGuardAt: 0,
+      // v1.2.0 新增明细
+      lastSlimKind: '',
+      lastSlimTouched: 0,
+      lastGuardOutcome: '',
+      lastGuardMissing: [],
+      daily: {}, // { '2026-12-09': { slimRuns, slimCharsSaved, guardRuns, guardHits } }
     },
   };
 }
@@ -153,13 +163,165 @@ function normalizeData(raw) {
   base.nextRuleId = Math.max(clampInt(raw.nextRuleId, 1, 1e9, 1), maxId + 1);
 
   var stats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
+  // 毫秒时间戳字段必须放宽上限：旧代码用 1e12 统一截断，
+  // 而 1e12 对应的时间是 2001-09-09，于是「最近瘦身」永远显示 2001 年。
+  var TIME_FIELDS = { lastSlimAt: 1, lastGuardAt: 1 };
   for (var s in base.stats) {
     if (typeof base.stats[s] === 'number') {
-      base.stats[s] = clampInt(stats[s], 0, 1e12, 0);
+      var upper = TIME_FIELDS[s] ? 1e14 : 1e12;
+      var v = clampInt(stats[s], 0, upper, 0);
+      // 自愈：旧版本把时间戳截成 1e12（=2001-09-09），
+      // 这种值没意义，直接清零而不是继续显示 2001 年。
+      if (TIME_FIELDS[s] && v === 1e12) v = 0;
+      base.stats[s] = v;
+    } else if (typeof base.stats[s] === 'string') {
+      base.stats[s] = typeof stats[s] === 'string' ? stats[s] : '';
+    } else if (Array.isArray(base.stats[s])) {
+      base.stats[s] = Array.isArray(stats[s])
+        ? stats[s].map(function (v) {
+            return String(v);
+          })
+        : [];
     }
+  }
+  // 按天明细：只保留合法日期键，最多 60 天
+  base.stats.daily = {};
+  var dailyRaw = stats.daily && typeof stats.daily === 'object' ? stats.daily : {};
+  var days = Object.keys(dailyRaw).sort().slice(-60);
+  for (var di = 0; di < days.length; di++) {
+    var day = days[di];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    var rec = dailyRaw[day] || {};
+    base.stats.daily[day] = {
+      slimRuns: clampInt(rec.slimRuns, 0, 1e9, 0),
+      slimCharsSaved: clampInt(rec.slimCharsSaved, 0, 1e12, 0),
+      guardRuns: clampInt(rec.guardRuns, 0, 1e9, 0),
+      guardHits: clampInt(rec.guardHits, 0, 1e9, 0),
+    };
   }
   base.rev = clampInt(raw.rev, 0, 1e12, 0);
   return base;
+}
+
+/**
+ * 安全的时间格式化。
+ *
+ * 宿主 JS 引擎实测存在 bug：new Date(ts).toLocaleString() 返回「9/9/2001」，年份错成 2001。
+ * 因此不依赖 Date 的任何本地化方法：先试 Date 的 getter，年份不合理就用纯数学从时间戳直接算。
+ */
+
+function pad2(n) {
+  n = Math.floor(Number(n) || 0);
+  return n < 10 ? '0' + n : String(n);
+}
+
+/** 从毫秒时间戳直接算出 UTC+8 各字段（不经 Date） */
+function civilFromMs(ms) {
+  var t = Math.floor(Number(ms) / 1000) + 8 * 3600;
+  var days = Math.floor(t / 86400);
+  var secOfDay = t - days * 86400;
+
+  var year = 1970;
+  for (;;) {
+    var leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    var ydays = leap ? 366 : 365;
+    if (days < ydays) break;
+    days -= ydays;
+    year++;
+  }
+  var leapY = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  var mdays = [31, leapY ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  var month = 0;
+  while (month < 12 && days >= mdays[month]) {
+    days -= mdays[month];
+    month++;
+  }
+  return {
+    year: year,
+    month: month + 1,
+    day: days + 1,
+    hour: Math.floor(secOfDay / 3600),
+    minute: Math.floor((secOfDay % 3600) / 60),
+    second: secOfDay % 60,
+  };
+}
+
+/** 把毫秒时间戳格式化为 YYYY-MM-DD HH:mm:ss（不会因引擎 bug 出错） */
+function formatTime(ms) {
+  var num = Number(ms);
+  if (!num || num <= 0) return '-';
+
+  // 引擎可能只坏一部分（实测只错年份），所以必须整组字段与纯数学结果对一致才能信。
+  var truth = civilFromMs(num);
+  try {
+    var d = new Date(num);
+    var y = d.getFullYear();
+    var mo = d.getMonth() + 1;
+    var da = d.getDate();
+    var hh = d.getHours();
+    var mi = d.getMinutes();
+    var se = d.getSeconds();
+    var sane =
+      typeof y === 'number' && y >= 2000 && y <= 2100 &&
+      y === truth.year && mo === truth.month && da === truth.day;
+    // 时分秒可能因真实时区与 UTC+8 不同而差异，不参与判定
+    if (sane) {
+      return (
+        y + '-' + pad2(mo) + '-' + pad2(da) +
+        ' ' + pad2(hh) + ':' + pad2(mi) + ':' + pad2(se)
+      );
+    }
+  } catch (e) {}
+
+  var c = civilFromMs(num);
+  return (
+    c.year + '-' + pad2(c.month) + '-' + pad2(c.day) +
+    ' ' + pad2(c.hour) + ':' + pad2(c.minute) + ':' + pad2(c.second)
+  );
+}
+
+/* ---------------- 统计小工具 ---------------- */
+
+/** 本地日期 YYYY-MM-DD */
+function todayKey(now) {
+  var d = now instanceof Date ? now : new Date(now === undefined ? Date.now() : now);
+  var m = d.getMonth() + 1;
+  var day = d.getDate();
+  return d.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+}
+
+/** 在 stats 上累加一次瘦身（总计 + 当天） */
+function bumpSlimStats(stats, savedChars, kind, touched) {
+  var st = stats || {};
+  st.slimRuns = (st.slimRuns || 0) + 1;
+  st.slimCharsSaved = (st.slimCharsSaved || 0) + (savedChars || 0);
+  st.lastSlimAt = Date.now();
+  st.lastSlimKind = kind || '';
+  st.lastSlimTouched = touched || 0;
+  var key = todayKey();
+  st.daily = st.daily || {};
+  var d = st.daily[key] || { slimRuns: 0, slimCharsSaved: 0, guardRuns: 0, guardHits: 0 };
+  d.slimRuns = (d.slimRuns || 0) + 1;
+  d.slimCharsSaved = (d.slimCharsSaved || 0) + (savedChars || 0);
+  st.daily[key] = d;
+  return st;
+}
+
+/** 在 stats 上累加一次守卫（总计 + 当天） */
+function bumpGuardStats(stats, hit, missing) {
+  var st = stats || {};
+  st.guardRuns = (st.guardRuns || 0) + 1;
+  if (hit) st.guardHits = (st.guardHits || 0) + 1;
+  st.lastGuardAt = Date.now();
+  st.lastGuardOutcome = hit ? 'patched' : 'ok';
+  st.lastGuardMissing = Array.isArray(missing) ? missing.slice(0, 8) : [];
+  var key = todayKey();
+  st.daily = st.daily || {};
+  var d = st.daily[key] || { slimRuns: 0, slimCharsSaved: 0, guardRuns: 0, guardHits: 0 };
+  d.guardRuns = (d.guardRuns || 0) + 1;
+  if (hit) d.guardHits = (d.guardHits || 0) + 1;
+  st.daily[key] = d;
+  return st;
 }
 
 /* ---------------- 差量合并 ----------------
@@ -218,6 +380,12 @@ module.exports = {
   normalizeData: normalizeData,
   normalizeRule: normalizeRule,
   clampInt: clampInt,
+  todayKey: todayKey,
+  formatTime: formatTime,
+  civilFromMs: civilFromMs,
+  pad2: pad2,
+  bumpSlimStats: bumpSlimStats,
+  bumpGuardStats: bumpGuardStats,
   diffPatch: diffPatch,
   mergePatch: mergePatch,
   sameJson: sameJson,
