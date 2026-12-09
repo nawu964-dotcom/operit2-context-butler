@@ -49,6 +49,20 @@ function build(ctx) {
   var UI = ctx.UI;
   var tap = ctx.Modifier.defaultMinSize(TAP, TAP);
 
+  /**
+   * 按钮组：窄屏下自动换行，不会溢出屏幕右侧。
+   * 宿主 Row 不支持 wrap，所以多按钮场景一律用 FlowRow。
+   */
+  function buttonGroup(children, gap) {
+    return UI.FlowRow({
+      fillMaxWidth: true,
+      spacing: gap === undefined ? 8 : gap,
+      runSpacing: 8,
+      itemVerticalAlignment: 'center',
+      content: children,
+    });
+  }
+
   var dataState = ctx.useState('data', model.defaultData());
   var data = dataState[0];
   var setData = dataState[1];
@@ -74,6 +88,12 @@ function build(ctx) {
   var setTestOut = testOutState[1];
 
   var kwState = ctx.useState('kw', '');
+  var bulkConfirmState = ctx.useState('bulkConfirm', false);
+  var bulkConfirm = bulkConfirmState[0];
+  var setBulkConfirm = bulkConfirmState[1];
+  var previewState = ctx.useState('preview', '');
+  var preview = previewState[0];
+  var setPreview = previewState[1];
   var kw = kwState[0];
   var setKw = kwState[1];
 
@@ -139,14 +159,20 @@ function build(ctx) {
     }
     var optimistic = model.normalizeData(next);
     setData(optimistic);
-    // 先乐观推给 main 引擎，保证开关立刻生效；随后落盘并用带新 rev 的档再推一次
-    pushToMain(optimistic);
+    // 关键修正：不能把界面内存态整份推给钩子。
+    // 界面初始值是 defaultData()（全关），若读盘尚未完成就点开关，
+    // 推过去的就是「全关」，会把其他已开的开关在钩子侧涨死。
+    // 改为：先拿磁盘当基底合并差量，再推那份合并结果。
     storage
       .loadData()
       .then(function (disk) {
         // 以磁盘为基底只叠本次改动，不用内存里的旧档整份覆盖
         var base = Number(disk && disk.rev) > Number(data && data.rev) ? disk : data;
-        return storage.saveData(model.mergePatch(base, patch));
+        var merged = model.mergePatch(base, patch);
+        // 用合并后的完整档推钩子，而不是界面内存态
+        setData(merged);
+        pushToMain(merged);
+        return storage.saveData(merged);
       })
       .then(function (saved) {
         setData(saved);
@@ -157,14 +183,18 @@ function build(ctx) {
   }
 
   function toggleFeature(id, value) {
+    // 关键：不能拿界面内存态当基底。页面初始值是 defaultData()（全关），
+    // 若读盘尚未完成就点开关，会把其他已开的开关一起写成全关。
+    // 这里改为只传单字段改动，由 apply() 拿磁盘当基底合并。
+    var cfgPatch = {};
+    cfgPatch[id] = value;
     var next = model.normalizeData({
       rev: data.rev,
-      config: Object.assign({}, data.config),
+      config: Object.assign({}, data.config, cfgPatch),
       rules: data.rules,
       nextRuleId: data.nextRuleId,
       stats: data.stats,
     });
-    next.config[id] = value;
     var feat = model.FEATURES.filter(function (f) {
       return f.id === id;
     })[0];
@@ -172,15 +202,31 @@ function build(ctx) {
   }
 
   /* ---------- 卡片 ---------- */
-  function card(title, children) {
+  /**
+   * 统一卡片外观：圆角 16、内距 16、块间距 12、标题与内容间留 4 的呼吸。
+   * 标题用 titleMedium，说明文字用 bodySmall，层级清晰。
+   */
+  function card(title, children, subtitle) {
+    var head = [UI.Text({ text: title, style: 'titleMedium' })];
+    if (subtitle) head.push(UI.Text({ text: subtitle, style: 'bodySmall' }));
     return UI.Card({
       fillMaxWidth: true,
+      shape: { type: 'rounded', radius: 16 },
       content: UI.Column({
         fillMaxWidth: true,
         padding: 16,
-        spacing: 10,
-        content: [UI.Text({ text: title, style: 'titleMedium' })].concat(children),
+        spacing: 12,
+        content: head.concat(children),
       }),
+    });
+  }
+
+  /** 分组标题：用于把「常用」与「不常用」分开 */
+  function sectionTitle(text) {
+    return UI.Text({
+      text: text,
+      style: 'titleSmall',
+      modifier: ctx.Modifier.padding({ top: 8, bottom: 2 }),
     });
   }
 
@@ -215,6 +261,7 @@ function build(ctx) {
         label: '保留最近几轮不压缩（1-100）',
         value: String(data.config.slimKeepTurns),
         onValueChange: function (v) {
+          // 输入时只更新界面，不写盘（避免每敲一字写一次）
           var next = model.normalizeData({
             rev: data.rev,
             config: Object.assign({}, data.config, { slimKeepTurns: Number(v) }),
@@ -224,6 +271,10 @@ function build(ctx) {
           });
           setData(next);
         },
+        onValueChangeFinished: function () {
+          // 失焦才落盘 + 推钩子；之前这里漏了 apply，导致改了不生效
+          apply(data, '保留轮数已保存');
+        },
         singleLine: true,
         fillMaxWidth: true,
       }),
@@ -231,6 +282,7 @@ function build(ctx) {
         label: '摘要保留字符数（40-4000）',
         value: String(data.config.slimKeepChars),
         onValueChange: function (v) {
+          // 输入时只更新界面，不写盘（避免每敲一字写一次）
           var next = model.normalizeData({
             rev: data.rev,
             config: Object.assign({}, data.config, { slimKeepChars: Number(v) }),
@@ -240,6 +292,10 @@ function build(ctx) {
           });
           setData(next);
         },
+        onValueChangeFinished: function () {
+          // 失焦才落盘 + 推钩子；之前这里漏了 apply，导致改了不生效
+          apply(data, '摘要字符数已保存');
+        },
         singleLine: true,
         fillMaxWidth: true,
       }),
@@ -247,6 +303,7 @@ function build(ctx) {
         label: '单块超过多少字符才压（100-100000）',
         value: String(data.config.slimMinBlock),
         onValueChange: function (v) {
+          // 输入时只更新界面，不写盘（避免每敲一字写一次）
           var next = model.normalizeData({
             rev: data.rev,
             config: Object.assign({}, data.config, { slimMinBlock: Number(v) }),
@@ -256,9 +313,99 @@ function build(ctx) {
           });
           setData(next);
         },
+        onValueChangeFinished: function () {
+          // 失焦才落盘 + 推钩子；之前这里漏了 apply，导致改了不生效
+          apply(data, '最小块阈值已保存');
+        },
         singleLine: true,
         fillMaxWidth: true,
       }),
+      // v1.2.0：白名单 / 黑名单
+      UI.TextField({
+        label: '不压的关键词（逗号分隔，命中就保留）',
+        value: (data.config.slimKeepKeywords || []).join(','),
+        onValueChange: function (v) {
+          var arr = String(v)
+            .split(',')
+            .map(function (x) {
+              return x.trim();
+            })
+            .filter(function (x) {
+              return !!x;
+            });
+          var next = model.normalizeData({
+            rev: data.rev,
+            config: Object.assign({}, data.config, { slimKeepKeywords: arr }),
+            rules: data.rules,
+            nextRuleId: data.nextRuleId,
+            stats: data.stats,
+          });
+          setData(next);
+        },
+        onValueChangeFinished: function () {
+          apply(data, '关键词白名单已保存');
+        },
+        singleLine: true,
+        fillMaxWidth: true,
+      }),
+      UI.TextField({
+        label: '永不压的工具名（逗号分隔，如 terminal,read_file）',
+        value: (data.config.slimSkipTools || []).join(','),
+        onValueChange: function (v) {
+          var arr = String(v)
+            .split(',')
+            .map(function (x) {
+              return x.trim();
+            })
+            .filter(function (x) {
+              return !!x;
+            });
+          var next = model.normalizeData({
+            rev: data.rev,
+            config: Object.assign({}, data.config, { slimSkipTools: arr }),
+            rules: data.rules,
+            nextRuleId: data.nextRuleId,
+            stats: data.stats,
+          });
+          setData(next);
+        },
+        onValueChangeFinished: function () {
+          apply(data, '工具黑名单已保存');
+        },
+        singleLine: true,
+        fillMaxWidth: true,
+      }),
+      // v1.2.0：瘦身试算
+      UI.Row({
+        spacing: 8,
+        verticalAlignment: 'center',
+        content: [
+          UI.OutlinedButton({
+            content: UI.Text({ text: '试算一下' }),
+            modifier: tap,
+            onClick: function () {
+              var sample = [];
+              for (var i = 0; i < 6; i++) {
+                sample.push({ kind: 'USER', content: '第 ' + (i + 1) + ' 轮提问' });
+                sample.push({
+                  kind: 'TOOL_RESULT',
+                  toolName: 'terminal',
+                  content: '工具输出样本 '.repeat(120),
+                });
+                sample.push({ kind: 'ASSISTANT', content: '第 ' + (i + 1) + ' 回答' });
+              }
+              var r = slim.previewSlim(sample, data.config);
+              setPreview(
+                '压缩前 ' + r.before + ' 字符 → 压缩后 ' + r.after +
+                  ' 字符，省 ' + r.saved + '（改动 ' + r.touched + ' 块）'
+              );
+            },
+          }),
+        ],
+      }),
+      preview
+        ? UI.Text({ text: preview, style: 'bodySmall' })
+        : UI.Text({ text: '试算用示例历史，只算不写、不发送。', style: 'bodySmall' }),
       UI.Row({
         spacing: 10,
         verticalAlignment: 'center',
@@ -276,7 +423,7 @@ function build(ctx) {
               apply(next, value ? '已压工具输出' : '不压工具输出');
             },
           }),
-          UI.Text({ text: '压工具输出 / 终端日志', style: 'bodyMedium' }),
+          UI.Text({ text: '压工具输出 / 终端日志', style: 'bodyMedium', modifier: ctx.Modifier.weight(1) }),
         ],
       }),
       UI.Row({
@@ -296,7 +443,7 @@ function build(ctx) {
               apply(next, value ? '已压超长代码块' : '不压代码块');
             },
           }),
-          UI.Text({ text: '压超长代码块', style: 'bodyMedium' }),
+          UI.Text({ text: '压超长代码块', style: 'bodyMedium', modifier: ctx.Modifier.weight(1) }),
         ],
       }),
       UI.Text({
@@ -435,9 +582,7 @@ function build(ctx) {
   function foldExtras() {
     if (!data.config.thinkFold) return [];
     return [
-      UI.Row({
-        spacing: 8,
-        content: [
+      buttonGroup([
           UI.OutlinedButton({
             content: UI.Text({ text: '折叠成一行标记' }),
             modifier: tap,
@@ -466,11 +611,30 @@ function build(ctx) {
               apply(next, '已切换：直接隐藏');
             },
           }),
-        ],
-      }),
+        ]),
       UI.Text({
         text: '当前：' + (data.config.foldMode === 'hide' ? '直接隐藏' : '折叠成「' + data.config.foldMarker + '」'),
         style: 'bodyMedium',
+      }),
+      // 评审意见：详情写了可调「折叠标记文案」，但界面没有编辑入口。补上。
+      UI.TextField({
+        label: '折叠标记文案（显示为这句话）',
+        value: String(data.config.foldMarker || ''),
+        onValueChange: function (v) {
+          var next = model.normalizeData({
+            rev: data.rev,
+            config: Object.assign({}, data.config, { foldMarker: String(v) }),
+            rules: data.rules,
+            nextRuleId: data.nextRuleId,
+            stats: data.stats,
+          });
+          setData(next);
+        },
+        onValueChangeFinished: function () {
+          apply(data, '折叠标记已保存');
+        },
+        singleLine: true,
+        fillMaxWidth: true,
       }),
       UI.Text({
         text: '说明：显示层规则只能做纯文本替换，做不到「折叠后可点击展开」；只改显示，不动存储、不动模型历史。',
@@ -540,6 +704,55 @@ function build(ctx) {
       stats: data.stats,
     });
     apply(next, '规则已删除');
+  }
+
+  /* ---------- v1.2.0：规则批量操作 ---------- */
+  function bulkSetEnabled(value) {
+    if (!data.rules.length) {
+      showToast('规则表是空的');
+      return;
+    }
+    var rules = data.rules.map(function (r) {
+      var c = {};
+      for (var k in r) {
+        if (Object.prototype.hasOwnProperty.call(r, k)) c[k] = r[k];
+      }
+      c.enabled = value;
+      return c;
+    });
+    apply(
+      model.normalizeData({
+        rev: data.rev,
+        config: data.config,
+        rules: rules,
+        nextRuleId: data.nextRuleId,
+        stats: data.stats,
+      }),
+      value ? '已全部启用' : '已全部停用'
+    );
+  }
+
+  function bulkDelete() {
+    if (!data.rules.length) {
+      showToast('规则表是空的');
+      return;
+    }
+    if (!bulkConfirm) {
+      setBulkConfirm(true);
+      showToast('再点一次确认删除全部 ' + data.rules.length + ' 条');
+      return;
+    }
+    setBulkConfirm(false);
+    apply(
+      model.normalizeData({
+        rev: data.rev,
+        config: data.config,
+        rules: [],
+        nextRuleId: data.nextRuleId,
+        stats: data.stats,
+      }),
+      '已清空规则表'
+    );
   }
 
   function ruleRow(rule, index) {
@@ -689,9 +902,7 @@ function build(ctx) {
               UI.Text({ text: '同时作用于 thinking 块', style: 'bodyMedium' }),
             ],
           }),
-          UI.Row({
-            spacing: 8,
-            content: [
+          buttonGroup([
               UI.Button({
                 text: '保存',
                 modifier: tap,
@@ -716,8 +927,7 @@ function build(ctx) {
                   setEdit(null);
                 },
               }),
-            ],
-          }),
+          ]),
         ],
       }),
     });
@@ -731,9 +941,31 @@ function build(ctx) {
         style: 'bodySmall',
       }),
       rows.length ? UI.Column({ spacing: 8, fillMaxWidth: true, content: rows }) : UI.Text({ text: '还没有规则。', style: 'bodyMedium' }),
-      UI.Row({
-        spacing: 8,
-        content: [
+      // v1.2.0：批量操作
+      buttonGroup([
+          UI.OutlinedButton({
+            content: UI.Text({ text: '全部启用' }),
+            modifier: tap,
+            onClick: function () {
+              bulkSetEnabled(true);
+            },
+          }),
+          UI.OutlinedButton({
+            content: UI.Text({ text: '全部停用' }),
+            modifier: tap,
+            onClick: function () {
+              bulkSetEnabled(false);
+            },
+          }),
+          UI.OutlinedButton({
+            content: UI.Text({ text: bulkConfirm ? '再点一次确认删除' : '全部删除' }),
+            modifier: tap,
+            onClick: function () {
+              bulkDelete();
+            },
+          }),
+      ]),
+      buttonGroup([
           UI.Button({
             text: '新建规则',
             modifier: tap,
@@ -759,8 +991,7 @@ function build(ctx) {
               showToast('已导出到下方文本框，可全选复制');
             },
           }),
-        ],
-      }),
+      ]),
       editPanel(),
     ]);
   }
@@ -779,9 +1010,7 @@ function build(ctx) {
         maxLines: 12,
         fillMaxWidth: true,
       }),
-      UI.Row({
-        spacing: 8,
-        content: [
+      buttonGroup([
           UI.Button({
             text: '导入',
             modifier: tap,
@@ -805,8 +1034,7 @@ function build(ctx) {
               setTestOut('');
             },
           }),
-        ],
-      }),
+      ]),
       testOut ? UI.Text({ text: testOut, style: 'bodySmall' }) : null,
     ]);
   }
@@ -892,19 +1120,33 @@ function build(ctx) {
 
   /* ---------- 组装 ---------- */
   var children = [];
+
+  // 页头
   children.push(UI.Text({ text: '上下文管家', style: 'headlineSmall' }));
   children.push(UI.Text({ text: '四个功能各自独立开关，默认全关。', style: 'bodySmall' }));
 
-  if (toast) {
-    children.push(
-      UI.Surface({
-        fillMaxWidth: true,
-        shape: { type: 'rounded', radius: 12 },
-        content: UI.Text({ text: toast, style: 'bodyMedium', modifier: ctx.Modifier.padding(12) }),
-      })
-    );
-  }
+  // 状态提示：固定高度占位，出现/消失时不会把下方内容顶上顶下，
+  // 避免「提示一闪就跳一下」。高度按文字行高 + 内距固定，内容空时不显示底色。
+  children.push(
+    UI.Box({
+      fillMaxWidth: true,
+      height: 44,
+      content: toast
+        ? UI.Surface({
+            fillMaxWidth: true,
+            shape: { type: 'rounded', radius: 12 },
+            content: UI.Text({
+              text: toast,
+              style: 'bodyMedium',
+              modifier: ctx.Modifier.padding({ start: 12, end: 12, top: 10, bottom: 10 }),
+            }),
+          })
+        : UI.Text({ text: '', style: 'bodySmall' }),
+    })
+  );
 
+  // 常用：五个功能开关与各自参数
+  children.push(sectionTitle('功能开关'));
   for (var i = 0; i < model.FEATURES.length; i++) {
     var feat = model.FEATURES[i];
     children.push(featureCard(feat));
@@ -913,8 +1155,13 @@ function build(ctx) {
     if (feat.id === 'thinkFold') children = children.concat(foldExtras());
   }
 
+  // 次常用：规则表与导入
+  children.push(sectionTitle('规则'));
   children.push(ruleTableCard());
   children.push(importCard());
+
+  // 不常用：规则试跑与统计
+  children.push(sectionTitle('诊断与统计'));
   children.push(testCard());
   children.push(statsCard());
 
