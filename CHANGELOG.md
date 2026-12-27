@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## v1.2.6
+
+修复关键词芯片撑爆页面。
+
+### 根因
+
+`guardExtras()` 里关键词芯片的删除按钮写成了：
+
+```js
+UI.IconButton({
+  name: '移除必保关键词 ' + item,             // ❌ IconButton 不认 name
+  icon: UI.Icon({ name: 'Close', size: 16 }), // ❌ icon 只认字符串
+  variant: 'tertiary',                        // ❌ 不认
+  size: 'extra-small',                        // ❌ 不认
+})
+```
+
+宿主 `IconButtonProps` 只认 `icon?: string` / `tooltip?` / `content?` / `onClick` / `shape?` / `enabled?`。把 `icon` 传成 UI 节点后，宿主解析该节点时尺寸约束失效，整张卡片被拉成几屏高，页面滑不到底。
+
+同样的错误在规则行的 4 个图标按钮里也存在（上移 / 下移 / 编辑 / 删除），一并修正。
+
+### 改法
+
+- 关键词芯片：去掉内嵌 IconButton，整个芯片改为 `Surface` + `onClick`（点芯片直接移除），`UI.Icon({name:'Close', size:16})` 作为内容而非 icon 参数
+- 规则行 4 个按钮：`icon` 改为字符串 `'KeyboardArrowUp'` 等，`name` → `tooltip`，删掉 `variant` / `size`（48dp 触控目标仍由 `modifier: tap` 保证）
+
 ## v1.2.5
 
 UI 美化 + 修复按键超出屏幕。只改 UI 层，不动业务逻辑。
