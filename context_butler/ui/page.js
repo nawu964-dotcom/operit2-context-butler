@@ -456,34 +456,32 @@ function build(ctx) {
   /* ---------- 守卫参数 ---------- */
   function guardExtras() {
     if (!data.config.summaryGuard) return [];
+    // 关键词芯片：整个芯片就是一个可点区域，点一下移除。
+    // 不能在芯片里再套一个 IconButton（宿主的 IconButton 只认宽一样的字符串 icon），
+    // 之前那种嵌套写法在真机上会把整个卡片拉成几个屏幕高。
     var kwChips = (data.config.guardKeywords || []).map(function (item, idx) {
       return UI.Surface({
         key: 'kw-' + idx,
         shape: { type: 'pill' },
+        onClick: function () {
+          var list = (data.config.guardKeywords || []).slice();
+          list.splice(idx, 1);
+          var next = model.normalizeData({
+            rev: data.rev,
+            config: Object.assign({}, data.config, { guardKeywords: list }),
+            rules: data.rules,
+            nextRuleId: data.nextRuleId,
+            stats: data.stats,
+          });
+          apply(next, '已移除关键词');
+        },
         content: UI.Row({
           verticalAlignment: 'center',
-          spacing: 6,
-          padding: { start: 10, end: 4, top: 4, bottom: 4 },
+          padding: { start: 14, end: 12, top: 8, bottom: 8 },
           content: [
             UI.Text({ text: item, style: 'labelMedium' }),
-            UI.IconButton({
-              name: '移除必保关键词 ' + item,
-              icon: UI.Icon({ name: 'Close', size: 16 }),
-              onClick: function () {
-                var list = (data.config.guardKeywords || []).slice();
-                list.splice(idx, 1);
-                var next = model.normalizeData({
-                  rev: data.rev,
-                  config: Object.assign({}, data.config, { guardKeywords: list }),
-                  rules: data.rules,
-                  nextRuleId: data.nextRuleId,
-                  stats: data.stats,
-                });
-                apply(next, '已移除关键词');
-              },
-              variant: 'tertiary',
-              size: 'extra-small',
-            }),
+            UI.Spacer({ width: 6 }),
+            UI.Icon({ name: 'Close', size: 16 }),
           ],
         }),
       });
@@ -491,7 +489,7 @@ function build(ctx) {
 
     return [
       UI.Text({ text: '必保关键词（摘要里丢了就补回原文片段）', style: 'bodyMedium' }),
-      kwChips.length ? UI.FlowRow({ spacing: 8, runSpacing: 8, fillMaxWidth: true, content: kwChips }) : null,
+      kwChips.length ? UI.FlowRow({ spacing: 8, runSpacing: 8, fillMaxWidth: true, itemVerticalAlignment: 'center', content: kwChips }) : null,
       UI.Row({
         spacing: 8,
         verticalAlignment: 'center',
@@ -782,28 +780,24 @@ function build(ctx) {
             spacing: 6,
             content: [
               UI.IconButton({
-                name: '上移规则',
-                icon: UI.Icon({ name: 'KeyboardArrowUp', size: 20 }),
+                tooltip: '上移规则',
+                icon: 'KeyboardArrowUp',
                 onClick: function () {
                   moveRule(index, -1);
                 },
-                variant: 'tertiary',
-                size: 'small',
                 modifier: tap,
               }),
               UI.IconButton({
-                name: '下移规则',
-                icon: UI.Icon({ name: 'KeyboardArrowDown', size: 20 }),
+                tooltip: '下移规则',
+                icon: 'KeyboardArrowDown',
                 onClick: function () {
                   moveRule(index, 1);
                 },
-                variant: 'tertiary',
-                size: 'small',
                 modifier: tap,
               }),
               UI.IconButton({
-                name: '编辑规则',
-                icon: UI.Icon({ name: 'Edit', size: 20 }),
+                tooltip: '编辑规则',
+                icon: 'Edit',
                 onClick: function () {
                   setEdit({
                     id: rule.id,
@@ -816,18 +810,14 @@ function build(ctx) {
                     enabled: rule.enabled !== false,
                   });
                 },
-                variant: 'tertiary',
-                size: 'small',
                 modifier: tap,
               }),
               UI.IconButton({
-                name: '删除规则',
-                icon: UI.Icon({ name: 'Delete', size: 20 }),
+                tooltip: '删除规则',
+                icon: 'Delete',
                 onClick: function () {
                   deleteRule(rule.id);
                 },
-                variant: 'tertiary',
-                size: 'small',
                 modifier: tap,
               }),
             ],
