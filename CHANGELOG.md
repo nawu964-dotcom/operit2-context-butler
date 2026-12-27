@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## v1.2.7
+
+升 API 契约版本 + 顺版本号。
+
+### api_version 2.0.0 → 2.0.1
+
+宿主文档明确要求新建 Operit2 ToolPkg 写 `2.0.1`：
+
+- `SKILL.md:19`　为 Operit2 新建 ToolPkg 显式声明 `"api_version": "2.0.1"`，使用本 Skill 的当前版本类型
+- `TOOLPKG_FORMAT_GUIDE.md:32`　Operit2 支持 `2.0.0`、`2.0.1`，当前 SDK 类型对应 `2.0.1`
+
+本次只改 `api_version` 字段，代码逻辑未动。2.0.1 新增的接口（`chat.callStreaming`、`ui.captureFrame`、WebView 返回 Promise 等）本插件未使用，不涉及适配。
+
+### 为什么升版本号
+
+市场提交报 `409 version_conflict: Version 1.2.6 must be greater than existing version 1.2.6`——上一轮 1.2.6 已登记成功，市场要求新版本严格大于已有版本，故升到 1.2.7。
+
+### 验证
+
+- Node 自测：116 通过 / 0 失败
+- 真机 selftest：11 通过 / 0 失败
+- 包：14 文件 / 46579 字节
+
 ## v1.2.6
 
 修复关键词芯片撑爆页面。
